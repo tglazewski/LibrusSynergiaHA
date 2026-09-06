@@ -15,6 +15,7 @@ from homeassistant.helpers.update_coordinator import (
 )
 
 from .const import DOMAIN, SCAN_INTERVAL
+from .plan_lekcji import DNI_PL, zmiany_w_planie as _zmiany_w_planie
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -76,6 +77,7 @@ async def async_setup_entry(
         LibrusWiadomosciSensor(coordinator, config_entry),
         LibrusZadaniaSensor(coordinator, config_entry),
         LibrusTerminarzSensor(coordinator, config_entry),
+        LibrusPlanLekcjiSensor(coordinator, config_entry),
     ]
 
     # Tworz czujniki per przedmiot na podstawie pierwszego pobrania danych
@@ -93,6 +95,7 @@ EVENT_NOWA_WIADOMOSC = f"{DOMAIN}_nowa_wiadomosc"
 EVENT_NOWA_OCENA = f"{DOMAIN}_nowa_ocena"
 EVENT_NOWE_ZADANIE = f"{DOMAIN}_nowe_zadanie"
 EVENT_NOWE_ZDARZENIE = f"{DOMAIN}_nowe_zdarzenie"
+EVENT_ZMIANA_PLANU = f"{DOMAIN}_zmiana_planu"
 
 
 class LibrusDataUpdateCoordinator(DataUpdateCoordinator):
@@ -105,6 +108,8 @@ class LibrusDataUpdateCoordinator(DataUpdateCoordinator):
         self._seen_grade_ids: set = set()
         self._seen_homework_ids: set = set()
         self._seen_schedule_ids: set = set()
+        self._seen_plan_ids: set = set()
+        self._uczen: str = ""
         self._first_run: bool = True
         super().__init__(
             hass,
@@ -124,6 +129,8 @@ class LibrusDataUpdateCoordinator(DataUpdateCoordinator):
             messages = await self.client.async_get_messages(count=10)
             homework_raw = await self.client.async_get_homework()
             schedule_raw = await self.client.async_get_schedule()
+            plan_raw = await self.client.async_get_timetable()
+            self._uczen = student_info.name if student_info else (self._uczen or "")
 
             if grades is None:
                 # Zachowaj poprzednie dane o ocenach jesli dostepne, wiadomosci zaktualizuj jesli OK
@@ -133,6 +140,7 @@ class LibrusDataUpdateCoordinator(DataUpdateCoordinator):
                 _LOGGER.warning("Nie udalo sie pobrac ocen - uzywam poprzednich danych z cache")
                 return {
                     "student_info": student_info or prev.get("student_info"),
+                    "plan_lekcji": plan_raw if plan_raw is not None else prev.get("plan_lekcji", {}),
                     "oceny": prev.get("oceny", []),
                     "oceny_wg_przedmiotu": prev.get("oceny_wg_przedmiotu", {}),
                     "wiadomosci": (
@@ -179,6 +187,7 @@ class LibrusDataUpdateCoordinator(DataUpdateCoordinator):
                 "zadania": zadania,
                 "terminarz": terminarz,
                 "semestr_biezacy": current_sem,
+                "plan_lekcji": plan_raw if plan_raw is not None else (self.data or {}).get("plan_lekcji", {}),
             }
 
             # Pierwsze pobranie - tylko zapamietaj stan, nie wysylaj powiadomien
@@ -198,10 +207,13 @@ class LibrusDataUpdateCoordinator(DataUpdateCoordinator):
                     self._seen_schedule_ids.add(
                         (zdarzenie["data"], zdarzenie["tytul"], zdarzenie["przedmiot"])
                     )
+                    for z in _zmiany_w_planie(result["plan_lekcji"]):
+                        self._seen_plan_ids.add((z["data"], z["numer"], z["zmiana"]))
             else:
                 self._fire_events(wiadomosci, grades)
                 self._fire_homework_events(zadania)
                 self._fire_schedule_events(terminarz)
+                self._fire_plan_events(result["plan_lekcji"])
 
             return result
 
@@ -224,6 +236,7 @@ class LibrusDataUpdateCoordinator(DataUpdateCoordinator):
                         "temat": msg.get("title", ""),
                         "data": msg.get("date", ""),
                         "ma_zalacznik": msg.get("has_attachment", False),
+                        "uczen": self._uczen,
                     },
                 )
 
@@ -240,6 +253,7 @@ class LibrusDataUpdateCoordinator(DataUpdateCoordinator):
                         "data": grade["date"],
                         "kategoria": grade["category"],
                         "nauczyciel": grade["teacher"],
+                        "uczen": self._uczen,
                     },
                 )
 
@@ -257,6 +271,28 @@ class LibrusDataUpdateCoordinator(DataUpdateCoordinator):
                         "tytul": zdarzenie["tytul"],
                         "przedmiot": zdarzenie["przedmiot"],
                         "godzina": zdarzenie["godzina"],
+                        "uczen": self._uczen,
+                    },
+                )
+
+    def _fire_plan_events(self, plan: Dict[str, List[Dict]]) -> None:
+        """Wyslij zdarzenia HA dla nowych zmian w planie (odwolane lekcje, zastepstwa)."""
+        for z in _zmiany_w_planie(plan or {}):
+            pid = (z["data"], z["numer"], z["zmiana"])
+            if pid not in self._seen_plan_ids:
+                self._seen_plan_ids.add(pid)
+                _LOGGER.debug("Zmiana w planie: %s lekcja %s %s", z["data"], z["numer"], z["zmiana"])
+                self.hass.bus.fire(
+                    EVENT_ZMIANA_PLANU,
+                    {
+                        "data": z["data"],
+                        "numer": z["numer"],
+                        "od": z["od"],
+                        "przedmiot": z["przedmiot"],
+                        "zmiana": z["zmiana"],
+                        "zastepstwo_nauczyciel": z.get("zastepstwo_nauczyciel", ""),
+                        "zastepstwo_przedmiot": z.get("zastepstwo_przedmiot", ""),
+                        "uczen": self._uczen,
                     },
                 )
 
@@ -300,6 +336,7 @@ class LibrusDataUpdateCoordinator(DataUpdateCoordinator):
                         "kategoria": zadanie["kategoria"],
                         "termin": zadanie["termin"],
                         "nauczyciel": zadanie["nauczyciel"],
+                        "uczen": self._uczen,
                     },
                 )
 
@@ -662,4 +699,54 @@ class LibrusWiadomosciSensor(CoordinatorEntity, SensorEntity):
             ],
             "liczba_nieprzeczytanych": sum(1 for m in msgs if m.get("unread", False)),
             "sa_nowe_wiadomosci": any(m.get("jest_nowa", False) for m in msgs),
+        }
+
+
+class LibrusPlanLekcjiSensor(CoordinatorEntity, SensorEntity):
+    """Plan lekcji na biezacy i nastepny tydzien. Stan = liczba lekcji dzisiaj."""
+
+    # pelny plan nie trafia do recordera — zmienia sie rzadko, a jest duzy
+    _unrecorded_attributes = frozenset({"plan"})
+
+    def __init__(self, coordinator: LibrusDataUpdateCoordinator, config_entry: ConfigEntry) -> None:
+        """Inicjalizacja."""
+        super().__init__(coordinator)
+        self._config_entry = config_entry
+        self._attr_has_entity_name = False
+        self._attr_name = "Plan lekcji"
+        self._attr_unique_id = f"{config_entry.entry_id}_plan_lekcji"
+        self._attr_icon = "mdi:timetable"
+
+    @property
+    def device_info(self) -> Dict[str, Any]:
+        return _device_info(self.coordinator, self._config_entry)
+
+    def _plan(self) -> Dict[str, List[Dict]]:
+        return (self.coordinator.data or {}).get("plan_lekcji", {}) or {}
+
+    @property
+    def native_value(self) -> int:
+        from datetime import date as _date
+        return len(self._plan().get(_date.today().isoformat(), []))
+
+    @property
+    def extra_state_attributes(self) -> Dict[str, Any]:
+        from datetime import date as _date, datetime as _dt, timedelta as _td
+        plan = self._plan()
+        dzis = _date.today()
+        dzis_s, jutro_s = dzis.isoformat(), (dzis + _td(days=1)).isoformat()
+        lekcje_dzis = plan.get(dzis_s, [])
+        teraz = _dt.now().strftime("%H:%M")
+        nastepna = next((l for l in lekcje_dzis if l["od"] > teraz), None)
+        dni = sorted(plan)
+        return {
+            "dzis": lekcje_dzis,
+            "jutro": plan.get(jutro_s, []),
+            "nastepna_lekcja": nastepna,
+            "koniec_lekcji_dzis": lekcje_dzis[-1]["do"] if lekcje_dzis else None,
+            "zmiany": _zmiany_w_planie(plan),
+            "tydzien_od": dni[0] if dni else None,
+            "tydzien_do": dni[-1] if dni else None,
+            "dzien_tygodnia": DNI_PL[dzis.weekday()],
+            "plan": plan,
         }

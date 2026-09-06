@@ -6,6 +6,8 @@ Integracja Home Assistant z systemem Librus Synergia, umożliwiająca monitorowa
 
 ## ✨ Funkcje
 
+- 🗓️ **Plan lekcji** na dwa tygodnie, z odwołanymi lekcjami i zastępstwami (od 1.2.0)
+
 - 📊 **Monitoring ocen** - wszystkie oceny ze wszystkich przedmiotów
 - 📈 **Statystyki** - średnie ocen, liczba ocen, trend
 - 📧 **Wiadomości** - najnowsze wiadomości z dziennika
@@ -25,6 +27,7 @@ Integracja tworzy następujące sensory:
 | `sensor.librus_wiadomosci` | Ostatnie 5 wiadomości z pełną treścią | liczba nieprzeczytanych |
 | `sensor.librus_<przedmiot>` | Oceny z danego przedmiotu (np. `sensor.librus_matematyka`) | lista ocen: "4, 3+, 5" |
 | `sensor.librus_srednia_<przedmiot>` | **Średnia** z danego przedmiotu (np. `sensor.librus_srednia_matematyka`) | float (wykres 📈) |
+| `sensor.librus_plan_lekcji` | **Plan lekcji** na bieżący i następny tydzień (atrybuty `dzis`, `jutro`, `nastepna_lekcja`, `zmiany`, `plan`) | liczba lekcji dzisiaj |
 
 Sensory średnich mają `state_class: measurement` — HA automatycznie rysuje dla nich wykres historyczny po kliknięciu w encję.
 
@@ -228,6 +231,31 @@ severity:
   yellow: 3
   red: 0
 ```
+
+### Karta planu lekcji (tydzień, Markdown)
+
+Sensor `sensor.librus_plan_lekcji` trzyma w atrybucie `plan` słownik `{"YYYY-MM-DD": [lekcje]}`
+na bieżący i następny tydzień. Każda lekcja ma `numer`, `od`, `do`, `przedmiot`, `nauczyciel`, `sala`
+oraz `zmiana` (pusty dla zwykłej lekcji; np. „odwołane", „zastępstwo") i szczegóły zastępstwa.
+Atrybut `plan` jest **wyłączony z recordera** (`_unrecorded_attributes`), żeby nie puchła baza.
+
+```yaml
+type: markdown
+content: |-
+  {% set plan = state_attr('sensor.librus_plan_lekcji', 'plan') or {} %}
+  {% set dni = ['pon.','wt.','śr.','czw.','pt.'] %}
+  {% set pon = now().date() - timedelta(days=now().weekday()) %}
+  | # | {% for i in range(5) %}{{ dni[i] }} {{ (pon + timedelta(days=i)).strftime('%d.%m') }} | {% endfor %}
+  |---|{% for i in range(5) %}---|{% endfor %}
+  {% for nr in range(1, 10) -%}
+  | {{ nr }} | {% for i in range(5) %}{% set d = (pon + timedelta(days=i)) | string %}{% set l = (plan.get(d, []) | selectattr('numer','eq',nr) | list | first) %}{% if l %}{{ '~~' if l.zmiana == 'odwołane' }}{{ l.przedmiot }}{{ '~~' if l.zmiana == 'odwołane' }}{% if l.sala %} <sub>{{ l.sala }}</sub>{% endif %}{% if l.zmiana and l.zmiana != 'odwołane' %} ⚠️{% endif %}{% endif %} | {% endfor %}
+  {% endfor %}
+```
+
+Zdarzenie `librus_apix_zmiana_planu` (pola: `data`, `numer`, `od`, `przedmiot`, `zmiana`,
+`zastepstwo_nauczyciel`, `zastepstwo_przedmiot`, `uczen`) pozwala wysłać push
+„jutro odwołana matematyka". **Od wersji 1.2.0 każde zdarzenie integracji niesie pole `uczen`**
+(imię i nazwisko), więc przy kilku kontach da się rozróżnić, którego dziecka dotyczy.
 
 ## 🔔 Automatyzacje powiadomień na telefon
 

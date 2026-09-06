@@ -303,6 +303,60 @@ class LibrusApiClient:
                 if attempt == 1:
                     return None
 
+    async def async_get_timetable(self, tygodnie: int = 2):
+        """Plan lekcji na bieżący i kolejne tygodnie -> {'YYYY-MM-DD': [lekcje]}.
+
+        Tydzień bez tabeli planu (ferie, przerwa świąteczna) NIE jest błędem —
+        librus-apix zgłasza wtedy ParseError, który tu jest pomijany.
+        """
+        for attempt in range(2):
+            try:
+                if not self._client or not self._token:
+                    if not await self.async_authenticate():
+                        return None
+
+                from datetime import date as _date, datetime as _dt, timedelta as _td
+
+                from librus_apix.exceptions import ParseError
+                from librus_apix.timetable import get_timetable
+
+                from .plan_lekcji import konwertuj_tydzien, poniedzialek
+
+                loop = asyncio.get_running_loop()
+
+                def _fetch_weeks():
+                    plan = {}
+                    pierwszy = poniedzialek(_date.today())
+                    for i in range(tygodnie):
+                        monday = _dt.combine(pierwszy + _td(weeks=i), _dt.min.time())
+                        try:
+                            dni = get_timetable(self._client, monday)
+                        except ParseError:
+                            _LOGGER.debug("Brak planu lekcji na tydzień od %s", monday.date())
+                            continue
+                        plan.update(konwertuj_tydzien(dni))
+                    return plan
+
+                return await loop.run_in_executor(None, _fetch_weeks)
+
+            except TokenError:
+                _LOGGER.warning(
+                    "Token expired fetching timetable (attempt %d/2), re-authenticating...",
+                    attempt + 1,
+                )
+                self._reset_auth()
+                if attempt == 1:
+                    _LOGGER.error("Failed to get timetable after re-authentication.")
+                    return None
+            except Exception as ex:
+                _LOGGER.error(
+                    "Failed to get timetable (attempt %d/2): %s\n%s",
+                    attempt + 1, ex, traceback.format_exc(),
+                )
+                self._reset_auth()
+                if attempt == 1:
+                    return None
+
     async def async_get_student_information(self):
         """Get student information from Librus."""
         try:
