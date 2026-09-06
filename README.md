@@ -6,7 +6,7 @@ Integracja Home Assistant z systemem Librus Synergia, umożliwiająca monitorowa
 
 ## ✨ Funkcje
 
-- 🗓️ **Plan lekcji** na dwa tygodnie, z odwołanymi lekcjami i zastępstwami (od 1.2.0)
+- 🗓️ **Plan lekcji** na 9 tygodni do przodu, z odwołanymi lekcjami i zastępstwami (od 1.2.0)
 
 - 📊 **Monitoring ocen** - wszystkie oceny ze wszystkich przedmiotów
 - 📈 **Statystyki** - średnie ocen, liczba ocen, trend
@@ -27,7 +27,7 @@ Integracja tworzy następujące sensory:
 | `sensor.librus_wiadomosci` | Ostatnie 5 wiadomości z pełną treścią | liczba nieprzeczytanych |
 | `sensor.librus_<przedmiot>` | Oceny z danego przedmiotu (np. `sensor.librus_matematyka`) | lista ocen: "4, 3+, 5" |
 | `sensor.librus_srednia_<przedmiot>` | **Średnia** z danego przedmiotu (np. `sensor.librus_srednia_matematyka`) | float (wykres 📈) |
-| `sensor.librus_plan_lekcji` | **Plan lekcji** na bieżący i następny tydzień (atrybuty `dzis`, `jutro`, `nastepna_lekcja`, `zmiany`, `plan`) | liczba lekcji dzisiaj |
+| `sensor.librus_plan_lekcji` | **Plan lekcji** na 9 tygodni do przodu (atrybuty `dzis`, `jutro`, `nastepna_lekcja`, `zmiany`, `plan`) | liczba lekcji dzisiaj |
 
 Sensory średnich mają `state_class: measurement` — HA automatycznie rysuje dla nich wykres historyczny po kliknięciu w encję.
 
@@ -235,7 +235,7 @@ severity:
 ### Karta planu lekcji (tydzień, Markdown)
 
 Sensor `sensor.librus_plan_lekcji` trzyma w atrybucie `plan` słownik `{"YYYY-MM-DD": [lekcje]}`
-na bieżący i następny tydzień. Każda lekcja ma `numer`, `od`, `do`, `przedmiot`, `nauczyciel`, `sala`
+na **9 tygodni do przodu (≈2 miesiące)**. Każda lekcja ma `numer`, `od`, `do`, `przedmiot`, `nauczyciel`, `sala`
 oraz `zmiana` (pusty dla zwykłej lekcji; np. „odwołane", „zastępstwo") i szczegóły zastępstwa.
 Atrybut `plan` jest **wyłączony z recordera** (`_unrecorded_attributes`), żeby nie puchła baza.
 

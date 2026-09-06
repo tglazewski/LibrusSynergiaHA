@@ -703,7 +703,7 @@ class LibrusWiadomosciSensor(CoordinatorEntity, SensorEntity):
 
 
 class LibrusPlanLekcjiSensor(CoordinatorEntity, SensorEntity):
-    """Plan lekcji na biezacy i nastepny tydzien. Stan = liczba lekcji dzisiaj."""
+    """Plan lekcji na 9 tygodni do przodu. Stan = liczba lekcji dzisiaj."""
 
     # pelny plan nie trafia do recordera — zmienia sie rzadko, a jest duzy
     _unrecorded_attributes = frozenset({"plan"})

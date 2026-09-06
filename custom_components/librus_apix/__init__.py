@@ -303,8 +303,8 @@ class LibrusApiClient:
                 if attempt == 1:
                     return None
 
-    async def async_get_timetable(self, tygodnie: int = 2):
-        """Plan lekcji na bieżący i kolejne tygodnie -> {'YYYY-MM-DD': [lekcje]}.
+    async def async_get_timetable(self, tygodnie: int = 9):
+        """Plan lekcji na bieżący i kolejne tygodnie (domyślnie 9 ≈ 2 miesiące) -> {'YYYY-MM-DD': [lekcje]}.
 
         Tydzień bez tabeli planu (ferie, przerwa świąteczna) NIE jest błędem —
         librus-apix zgłasza wtedy ParseError, który tu jest pomijany.
