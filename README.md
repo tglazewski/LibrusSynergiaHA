@@ -237,7 +237,7 @@ severity:
 Sensor `sensor.librus_plan_lekcji` trzyma w atrybucie `plan` słownik `{"YYYY-MM-DD": [lekcje]}`
 na **9 tygodni do przodu (≈2 miesiące)**. Każda lekcja ma `numer`, `od`, `do`, `przedmiot`, `nauczyciel`, `sala`
 oraz `zmiana` (pusty dla zwykłej lekcji; np. „odwołane", „zastępstwo") i szczegóły zastępstwa.
-Atrybut `plan` jest **wyłączony z recordera** (`_unrecorded_attributes`), żeby nie puchła baza.
+Uwaga: w szablonach **nie używaj `| first` na pustej liście** — HA rzuca wtedy `UndefinedError`; bierz `lista[0]` po sprawdzeniu `if lista`. Atrybut `plan` jest **wyłączony z recordera** (`_unrecorded_attributes`), żeby nie puchła baza.
 
 ```yaml
 type: markdown
@@ -248,7 +248,7 @@ content: |-
   | # | {% for i in range(5) %}{{ dni[i] }} {{ (pon + timedelta(days=i)).strftime('%d.%m') }} | {% endfor %}
   |---|{% for i in range(5) %}---|{% endfor %}
   {% for nr in range(1, 10) -%}
-  | {{ nr }} | {% for i in range(5) %}{% set d = (pon + timedelta(days=i)) | string %}{% set l = (plan.get(d, []) | selectattr('numer','eq',nr) | list | first) %}{% if l %}{{ '~~' if l.zmiana == 'odwołane' }}{{ l.przedmiot }}{{ '~~' if l.zmiana == 'odwołane' }}{% if l.sala %} <sub>{{ l.sala }}</sub>{% endif %}{% if l.zmiana and l.zmiana != 'odwołane' %} ⚠️{% endif %}{% endif %} | {% endfor %}
+  | {{ nr }} | {% for i in range(5) %}{% set d = (pon + timedelta(days=i)) | string %}{% set lst = plan.get(d, []) | selectattr('numer','eq',nr) | list %}{% if lst %}{% set l = lst[0] %}{{ '~~' if l.zmiana == 'odwołane' }}{{ l.przedmiot }}{{ '~~' if l.zmiana == 'odwołane' }}{% if l.sala %} <sub>{{ l.sala }}</sub>{% endif %}{% if l.zmiana and l.zmiana != 'odwołane' %} ⚠️{% endif %}{% endif %} | {% endfor %}
   {% endfor %}
 ```
 
