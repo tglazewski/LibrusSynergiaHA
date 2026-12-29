@@ -16,6 +16,7 @@ from homeassistant.helpers.update_coordinator import (
 
 from .const import DOMAIN, SCAN_INTERVAL
 from .plan_lekcji import DNI_PL, zmiany_w_planie as _zmiany_w_planie
+from .semestr import biezacy_semestr
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -120,8 +121,8 @@ class LibrusDataUpdateCoordinator(DataUpdateCoordinator):
 
     async def _async_update_data(self) -> Dict[str, Any]:
         """Pobierz aktualne dane z API Librus."""
-        from datetime import date as _date
-        current_sem = 1 if _date.today().month >= 9 else 2
+        current_sem = biezacy_semestr()
+        prev = self.data or {}
 
         try:
             student_info = await self.client.async_get_student_information()
@@ -134,7 +135,6 @@ class LibrusDataUpdateCoordinator(DataUpdateCoordinator):
 
             if grades is None:
                 # Zachowaj poprzednie dane o ocenach jesli dostepne, wiadomosci zaktualizuj jesli OK
-                prev = self.data or {}
                 if not prev.get("oceny"):
                     raise UpdateFailed("Nie udalo sie pobrac ocen i brak danych w cache")
                 _LOGGER.warning("Nie udalo sie pobrac ocen - uzywam poprzednich danych z cache")
@@ -175,19 +175,30 @@ class LibrusDataUpdateCoordinator(DataUpdateCoordinator):
                     "jest_nowa": _jest_nowa(grade["date"]),
                 })
 
-            wiadomosci = self._build_wiadomosci(messages)
-            zadania = self._build_zadania(homework_raw)
-            terminarz = schedule_raw if schedule_raw is not None else []
+            # None = blad pobierania (nie pusta lista) - zachowaj poprzednie dane
+            wiadomosci = (
+                self._build_wiadomosci(messages)
+                if messages is not None
+                else prev.get("wiadomosci", [])
+            )
+            zadania = (
+                self._build_zadania(homework_raw)
+                if homework_raw is not None
+                else prev.get("zadania", [])
+            )
+            terminarz = (
+                schedule_raw if schedule_raw is not None else prev.get("terminarz", [])
+            )
 
             result = {
-                "student_info": student_info,
+                "student_info": student_info or prev.get("student_info"),
                 "oceny": grades,
                 "oceny_wg_przedmiotu": oceny_wg_przedmiotu,
                 "wiadomosci": wiadomosci,
                 "zadania": zadania,
                 "terminarz": terminarz,
                 "semestr_biezacy": current_sem,
-                "plan_lekcji": plan_raw if plan_raw is not None else (self.data or {}).get("plan_lekcji", {}),
+                "plan_lekcji": plan_raw if plan_raw is not None else prev.get("plan_lekcji", {}),
             }
 
             # Pierwsze pobranie - tylko zapamietaj stan, nie wysylaj powiadomien

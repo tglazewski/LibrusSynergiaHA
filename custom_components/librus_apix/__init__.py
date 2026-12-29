@@ -3,33 +3,24 @@
 import asyncio
 import logging
 import traceback
-from datetime import date
 from typing import Dict, Any
 
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.const import CONF_USERNAME, CONF_PASSWORD
+from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers import config_validation as cv
 
 from librus_apix.client import Client, new_client
-from librus_apix.exceptions import TokenError
+from librus_apix.exceptions import AuthorizationError, TokenError
 
 from .const import DOMAIN, SCAN_INTERVAL
+from .semestr import biezacy_semestr
 
 _LOGGER = logging.getLogger(__name__)
 
-
-def _current_semester() -> int:
-    """Zwroc numer biezacego semestru (1 lub 2) wg polskiego roku szkolnego.
-
-    Semestr 1: wrzesien (9) - styczen (1)
-    Semestr 2: luty (2) - czerwiec (6)
-    Lipiec-sierpien to wakacje - zwracamy 2 (ostatni semestr roku).
-    """
-    m = date.today().month
-    return 1 if m >= 9 else 2
 
 PLATFORMS = ["sensor"]
 
@@ -56,6 +47,8 @@ class LibrusApiClient:
         self._client: Client = None
         self._token = None
         self._auth_lock = asyncio.Lock()
+        # True, gdy Librus odrzucil login lub haslo (a nie np. brak polaczenia)
+        self.bledne_dane_logowania = False
 
     def _reset_auth(self) -> None:
         """Reset authentication state to force re-authentication on next call."""
@@ -72,9 +65,11 @@ class LibrusApiClient:
                     None, self._client.get_token, self.username, self.password
                 )
                 _LOGGER.debug("Authentication successful for %s", self.username)
+                self.bledne_dane_logowania = False
                 return True
             except Exception as ex:
                 _LOGGER.error("Authentication failed: %s\n%s", ex, traceback.format_exc())
+                self.bledne_dane_logowania = isinstance(ex, AuthorizationError)
                 self._reset_auth()
                 return False
 
@@ -94,7 +89,7 @@ class LibrusApiClient:
                     None, get_grades, client, "all"
                 )
 
-                current_sem = _current_semester()
+                current_sem = biezacy_semestr()
                 _LOGGER.debug("Filtrowanie ocen dla semestru %d", current_sem)
 
                 # Process all grades
@@ -358,23 +353,42 @@ class LibrusApiClient:
                     return None
 
     async def async_get_student_information(self):
-        """Get student information from Librus."""
-        try:
-            if not self._client or not self._token:
-                if not await self.async_authenticate():
+        """Get student information from Librus.
+
+        To pierwsze zapytanie w kazdym cyklu, wiec to ono trafia na sesje wygasla
+        od poprzedniego odswiezenia - musi sie samo zalogowac ponownie.
+        """
+        for attempt in range(2):
+            try:
+                if not self._client or not self._token:
+                    if not await self.async_authenticate():
+                        return None
+
+                from librus_apix.student_information import get_student_information
+
+                loop = asyncio.get_running_loop()
+                return await loop.run_in_executor(
+                    None, get_student_information, self._client
+                )
+
+            except TokenError:
+                # Zwykle wygasniecie sesji miedzy odswiezeniami - nie zasmiecaj logu
+                _LOGGER.debug(
+                    "Token expired fetching student information (attempt %d/2), re-authenticating...",
+                    attempt + 1,
+                )
+                self._reset_auth()
+                if attempt == 1:
+                    _LOGGER.error("Failed to get student information after re-authentication.")
                     return None
-
-            from librus_apix.student_information import get_student_information
-
-            loop = asyncio.get_running_loop()
-            return await loop.run_in_executor(None, get_student_information, self._client)
-
-        except Exception as ex:
-            _LOGGER.error(
-                "Failed to get student information: %s\n%s", ex, traceback.format_exc()
-            )
-            self._reset_auth()
-            return None
+            except Exception as ex:
+                _LOGGER.error(
+                    "Failed to get student information (attempt %d/2): %s\n%s",
+                    attempt + 1, ex, traceback.format_exc(),
+                )
+                self._reset_auth()
+                if attempt == 1:
+                    return None
 
 
 async def async_setup(hass: HomeAssistant, config: Dict[str, Any]) -> bool:
@@ -405,8 +419,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     
     # Test authentication
     if not await client.async_authenticate():
-        _LOGGER.error("Failed to authenticate")
-        return False
+        if client.bledne_dane_logowania:
+            _LOGGER.error("Failed to authenticate")
+            return False
+        # Librus chwilowo niedostepny - HA sam ponowi probe
+        raise ConfigEntryNotReady("Librus jest chwilowo niedostepny")
     
     hass.data.setdefault(DOMAIN, {})
     hass.data[DOMAIN][entry.entry_id] = client
